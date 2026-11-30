@@ -1090,6 +1090,23 @@
                 break-inside: avoid !important;
             }
         }
+    
+        /* ==================== LOADING CURSOR & INPUT LOCK (NO MODAL) ==================== */
+        body.app-busy-loading,
+        body.app-busy-loading *,
+        body.app-busy-loading *::before,
+        body.app-busy-loading *::after {
+            cursor: wait !important;
+            user-select: none !important;
+            -webkit-user-select: none !important;
+        }
+        body.app-busy-loading {
+            pointer-events: none !important;
+        }
+        body.app-busy-loading #toastContainer {
+            pointer-events: auto !important;
+        }
+
     </style>
 </head>
 <body>
@@ -2863,6 +2880,141 @@
             } catch (e) {}
         }
 
+
+        // ==================== LOADING CURSOR, INPUT LOCK & SAFE DB GUARD ====================
+        let __appBusyLoadingCount = 0;
+        let __appBusySafetyTimer = null;
+        let __appBusyCaptureHandlersBound = false;
+
+        function __blockBusyInteractionEvent(e) {
+            if (__appBusyLoadingCount <= 0) return;
+            // Allow toast notifications to remain harmless if needed, block everything else
+            if (e.target && e.target.closest && e.target.closest('#toastContainer')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') {
+                e.stopImmediatePropagation();
+            }
+            return false;
+        }
+
+        function __bindBusyInteractionBlockers() {
+            if (__appBusyCaptureHandlersBound) return;
+            __appBusyCaptureHandlersBound = true;
+            const eventTypes = [
+                'click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup',
+                'contextmenu', 'keydown', 'keypress', 'beforeinput', 'input', 'change',
+                'submit', 'touchstart', 'touchend'
+            ];
+            eventTypes.forEach(evtType => {
+                window.addEventListener(evtType, __blockBusyInteractionEvent, { capture: true, passive: false });
+                document.addEventListener(evtType, __blockBusyInteractionEvent, { capture: true, passive: false });
+            });
+        }
+
+        function setAppBusyLoading(isBusy, reasonLabel = '') {
+            __bindBusyInteractionBlockers();
+            if (isBusy) {
+                __appBusyLoadingCount += 1;
+            } else {
+                __appBusyLoadingCount = Math.max(0, __appBusyLoadingCount - 1);
+            }
+
+            const active = __appBusyLoadingCount > 0;
+            if (document.body) {
+                document.body.classList.toggle('app-busy-loading', active);
+                document.body.style.cursor = active ? 'wait' : '';
+            }
+            if (document.documentElement) {
+                document.documentElement.style.cursor = active ? 'wait' : '';
+            }
+
+            if (__appBusySafetyTimer) {
+                clearTimeout(__appBusySafetyTimer);
+                __appBusySafetyTimer = null;
+            }
+            if (active) {
+                // Fail-safe auto-release after 25s so UI can never stay stuck locked
+                __appBusySafetyTimer = setTimeout(() => {
+                    __appBusyLoadingCount = 0;
+                    if (document.body) {
+                        document.body.classList.remove('app-busy-loading');
+                        document.body.style.cursor = '';
+                    }
+                    if (document.documentElement) {
+                        document.documentElement.style.cursor = '';
+                    }
+                }, 25000);
+            }
+        }
+
+        async function withBusyLoading(asyncFn, label = '') {
+            setAppBusyLoading(true, label);
+            try {
+                return await asyncFn();
+            } finally {
+                setAppBusyLoading(false, label);
+            }
+        }
+
+        function hasMeaningfulDatabaseData(data) {
+            if (!data || typeof data !== 'object' || data.empty === true) return false;
+            const hasUsers = Array.isArray(data.MASTER_USERS) && data.MASTER_USERS.length > 0;
+            const hasRoles = Array.isArray(data.MASTER_ROLES) && data.MASTER_ROLES.length > 0;
+            const hasSubdist = Array.isArray(data.MASTER_SUBDIST) && data.MASTER_SUBDIST.length > 0;
+            const hasDevices = Array.isArray(data.MASTER_DEVICES) && data.MASTER_DEVICES.length > 0;
+            const hasSalesman = Array.isArray(data.MASTER_SALESMAN) && data.MASTER_SALESMAN.length > 0;
+            const hasSalesforce = Array.isArray(data.MASTER_SALESFORCE) && data.MASTER_SALESFORCE.length > 0;
+            const hasFlows = Array.isArray(data.MASTER_APPROVAL_FLOWS) && data.MASTER_APPROVAL_FLOWS.length > 0;
+            const hasRecords = Array.isArray(data.opnameRecords) && data.opnameRecords.length > 0;
+            const hasDocs = Array.isArray(data.approvalDocuments) && data.approvalDocuments.length > 0;
+            const hasAssetTx = Array.isArray(data.assetTransactions) && data.assetTransactions.length > 0;
+            const hasDrafts = Boolean(data.subdistDeviceDrafts && typeof data.subdistDeviceDrafts === 'object' && Object.keys(data.subdistDeviceDrafts).length > 0);
+            const hasMemo = Boolean(data.ACTIVE_PRINCIPAL_MEMO && (data.ACTIVE_PRINCIPAL_MEMO.nomorMemo || data.ACTIVE_PRINCIPAL_MEMO.perihal));
+            return Boolean(
+                hasUsers || hasRoles || hasSubdist || hasDevices || hasSalesman ||
+                hasSalesforce || hasFlows || hasRecords || hasDocs || hasAssetTx || hasDrafts || hasMemo
+            );
+        }
+
+        function isPayloadEmptySnapshot(payload) {
+            return !hasMeaningfulDatabaseData(payload);
+        }
+
+        function mergeNonEmptySnapshotFields(targetObj, incomingData) {
+            if (!incomingData || typeof incomingData !== 'object') return;
+            if (incomingData.SYSTEM_CONFIG && typeof incomingData.SYSTEM_CONFIG === 'object') {
+                targetObj.SYSTEM_CONFIG = { ...(targetObj.SYSTEM_CONFIG || {}), ...incomingData.SYSTEM_CONFIG };
+            }
+            const arrayKeys = [
+                'MASTER_ROLES', 'MASTER_USERS', 'MASTER_SUBDIST', 'MASTER_SALESFORCE',
+                'MASTER_SALESMAN', 'MASTER_DEVICES', 'MASTER_APPROVAL_FLOWS',
+                'assetTransactions', 'opnameRecords', 'approvalDocuments'
+            ];
+            arrayKeys.forEach(k => {
+                if (Array.isArray(incomingData[k]) && incomingData[k].length > 0) {
+                    targetObj[k] = incomingData[k];
+                }
+            });
+            if (incomingData.subdistDeviceDrafts && typeof incomingData.subdistDeviceDrafts === 'object' && Object.keys(incomingData.subdistDeviceDrafts).length > 0) {
+                targetObj.subdistDeviceDrafts = incomingData.subdistDeviceDrafts;
+            }
+            if (incomingData.ACTIVE_PRINCIPAL_MEMO && typeof incomingData.ACTIVE_PRINCIPAL_MEMO === 'object') {
+                const prevMemo = targetObj.ACTIVE_PRINCIPAL_MEMO || {};
+                targetObj.ACTIVE_PRINCIPAL_MEMO = {
+                    nomorMemo: incomingData.ACTIVE_PRINCIPAL_MEMO.nomorMemo || prevMemo.nomorMemo || '',
+                    tanggalBerlaku: incomingData.ACTIVE_PRINCIPAL_MEMO.tanggalBerlaku || prevMemo.tanggalBerlaku || '',
+                    perihal: incomingData.ACTIVE_PRINCIPAL_MEMO.perihal || prevMemo.perihal || '',
+                    ketentuan: (Array.isArray(incomingData.ACTIVE_PRINCIPAL_MEMO.ketentuan) && incomingData.ACTIVE_PRINCIPAL_MEMO.ketentuan.length > 0)
+                        ? incomingData.ACTIVE_PRINCIPAL_MEMO.ketentuan
+                        : (prevMemo.ketentuan || [])
+                };
+            }
+            if (incomingData._meta && typeof incomingData._meta === 'object') {
+                targetObj._meta = { ...(targetObj._meta || {}), ...incomingData._meta };
+            }
+        }
+
         function buildFullDatabasePayload() {
             return {
                 _meta: {
@@ -2888,20 +3040,40 @@
         }
 
         function applyLoadedDatabasePayload(data) {
-            if (!data || typeof data !== 'object') return;
-            if (data.SYSTEM_CONFIG) SYSTEM_CONFIG = { ...SYSTEM_CONFIG, ...data.SYSTEM_CONFIG };
+            if (!data || typeof data !== 'object' || data.empty === true) return;
+            // Cegah snapshot kosong/terpotong menimpa state yang sudah berisi data
+            if (!hasMeaningfulDatabaseData(data) && hasMeaningfulDatabaseData(buildFullDatabasePayload())) {
+                recordDbConnectionActivity('warning', 'Snapshot Kosong Diblokir', 'Menerima payload kosong saat loading; state database dipertahankan agar tidak ter-overwrite kosong.');
+                return;
+            }
+            if (data.SYSTEM_CONFIG && typeof data.SYSTEM_CONFIG === 'object') {
+                SYSTEM_CONFIG = { ...SYSTEM_CONFIG, ...data.SYSTEM_CONFIG };
+            }
             if (Array.isArray(data.MASTER_ROLES) && data.MASTER_ROLES.length) MASTER_ROLES = data.MASTER_ROLES;
-            if (Array.isArray(data.MASTER_USERS)) MASTER_USERS = data.MASTER_USERS;
-            if (Array.isArray(data.MASTER_SUBDIST)) MASTER_SUBDIST = data.MASTER_SUBDIST;
-            if (Array.isArray(data.MASTER_SALESFORCE)) MASTER_SALESFORCE = data.MASTER_SALESFORCE;
-            if (Array.isArray(data.MASTER_SALESMAN)) MASTER_SALESMAN = data.MASTER_SALESMAN;
-            if (Array.isArray(data.MASTER_DEVICES)) MASTER_DEVICES = data.MASTER_DEVICES;
-            if (Array.isArray(data.MASTER_APPROVAL_FLOWS)) MASTER_APPROVAL_FLOWS = data.MASTER_APPROVAL_FLOWS;
-            if (data.ACTIVE_PRINCIPAL_MEMO) ACTIVE_PRINCIPAL_MEMO = { ...ACTIVE_PRINCIPAL_MEMO, ...data.ACTIVE_PRINCIPAL_MEMO };
-            if (Array.isArray(data.assetTransactions)) assetTransactions = data.assetTransactions;
-            if (Array.isArray(data.opnameRecords)) opnameRecords = data.opnameRecords;
-            if (data.subdistDeviceDrafts && typeof data.subdistDeviceDrafts === 'object') subdistDeviceDrafts = data.subdistDeviceDrafts;
-            if (Array.isArray(data.approvalDocuments)) approvalDocuments = data.approvalDocuments;
+            if (Array.isArray(data.MASTER_USERS) && (data.MASTER_USERS.length > 0 || MASTER_USERS.length === 0)) MASTER_USERS = data.MASTER_USERS;
+            if (Array.isArray(data.MASTER_SUBDIST) && (data.MASTER_SUBDIST.length > 0 || MASTER_SUBDIST.length === 0)) MASTER_SUBDIST = data.MASTER_SUBDIST;
+            if (Array.isArray(data.MASTER_SALESFORCE) && (data.MASTER_SALESFORCE.length > 0 || MASTER_SALESFORCE.length === 0)) MASTER_SALESFORCE = data.MASTER_SALESFORCE;
+            if (Array.isArray(data.MASTER_SALESMAN) && (data.MASTER_SALESMAN.length > 0 || MASTER_SALESMAN.length === 0)) MASTER_SALESMAN = data.MASTER_SALESMAN;
+            if (Array.isArray(data.MASTER_DEVICES) && (data.MASTER_DEVICES.length > 0 || MASTER_DEVICES.length === 0)) MASTER_DEVICES = data.MASTER_DEVICES;
+            if (Array.isArray(data.MASTER_APPROVAL_FLOWS) && (data.MASTER_APPROVAL_FLOWS.length > 0 || MASTER_APPROVAL_FLOWS.length === 0)) MASTER_APPROVAL_FLOWS = data.MASTER_APPROVAL_FLOWS;
+            if (data.ACTIVE_PRINCIPAL_MEMO && typeof data.ACTIVE_PRINCIPAL_MEMO === 'object') {
+                ACTIVE_PRINCIPAL_MEMO = {
+                    nomorMemo: data.ACTIVE_PRINCIPAL_MEMO.nomorMemo || ACTIVE_PRINCIPAL_MEMO.nomorMemo || '',
+                    tanggalBerlaku: data.ACTIVE_PRINCIPAL_MEMO.tanggalBerlaku || ACTIVE_PRINCIPAL_MEMO.tanggalBerlaku || '',
+                    perihal: data.ACTIVE_PRINCIPAL_MEMO.perihal || ACTIVE_PRINCIPAL_MEMO.perihal || '',
+                    ketentuan: (Array.isArray(data.ACTIVE_PRINCIPAL_MEMO.ketentuan) && data.ACTIVE_PRINCIPAL_MEMO.ketentuan.length > 0)
+                        ? data.ACTIVE_PRINCIPAL_MEMO.ketentuan
+                        : (ACTIVE_PRINCIPAL_MEMO.ketentuan || [])
+                };
+            }
+            if (Array.isArray(data.assetTransactions) && (data.assetTransactions.length > 0 || assetTransactions.length === 0)) assetTransactions = data.assetTransactions;
+            if (Array.isArray(data.opnameRecords) && (data.opnameRecords.length > 0 || opnameRecords.length === 0)) opnameRecords = data.opnameRecords;
+            if (data.subdistDeviceDrafts && typeof data.subdistDeviceDrafts === 'object') {
+                if (Object.keys(data.subdistDeviceDrafts).length > 0 || Object.keys(subdistDeviceDrafts).length === 0) {
+                    subdistDeviceDrafts = data.subdistDeviceDrafts;
+                }
+            }
+            if (Array.isArray(data.approvalDocuments) && (data.approvalDocuments.length > 0 || approvalDocuments.length === 0)) approvalDocuments = data.approvalDocuments;
 
             if (currentUser) {
                 const updatedSelf = MASTER_USERS.find(u => u.userId === currentUser.userId || u.username === currentUser.username);
@@ -3176,25 +3348,27 @@
                 return;
             }
 
-            SYSTEM_CONFIG.gasWebAppUrl = cleaned;
-            try { localStorage.setItem('SFA_GAS_WEB_APP_URL_CACHE', cleaned); } catch (e) {}
+            return await withBusyLoading(async () => {
+                SYSTEM_CONFIG.gasWebAppUrl = cleaned;
+                try { localStorage.setItem('SFA_GAS_WEB_APP_URL_CACHE', cleaned); } catch (e) {}
 
-            const cfgInput = document.getElementById('cfgGasWebAppUrl');
-            if (cfgInput) cfgInput.value = cleaned;
+                const cfgInput = document.getElementById('cfgGasWebAppUrl');
+                if (cfgInput) cfgInput.value = cleaned;
 
-            closeLoginDbConfigModal();
+                closeLoginDbConfigModal();
 
-            if (cleaned) {
-                updateGlobalCloudStatusIndicator('syncing', 'Menghubungkan...');
-                const ok = await pullFromGoogleDriveCloud(false, true, true);
-                if (!ok) {
+                if (cleaned) {
+                    updateGlobalCloudStatusIndicator('syncing', 'Menghubungkan...');
+                    const ok = await pullFromGoogleDriveCloud(false, true, true);
+                    if (!ok) {
+                        await persistAppState(false);
+                    }
+                } else {
                     await persistAppState(false);
+                    updateGlobalCloudStatusIndicator('local', 'Database Lokal Aktif');
+                    showToast('URL endpoint dikosongkan. Aplikasi beralih ke mode lokal.', 'info');
                 }
-            } else {
-                await persistAppState(false);
-                updateGlobalCloudStatusIndicator('local', 'Database Lokal Aktif');
-                showToast('URL endpoint dikosongkan. Aplikasi beralih ke mode lokal.', 'info');
-            }
+            }, 'Save DB Config');
         }
 
         function updateGlobalCloudStatusIndicator(state, labelText) {
@@ -3365,18 +3539,20 @@
         }
 
         async function manualHeaderSyncNow() {
-            if (currentPage) setMenuEditingState(currentPage, false);
-            if (currentPage === 'master') editingMasterIndex = null;
+            return await withBusyLoading(async () => {
+                if (currentPage) setMenuEditingState(currentPage, false);
+                if (currentPage === 'master') editingMasterIndex = null;
 
-            const target = getResolvedDbTargetInfo(SYSTEM_CONFIG);
-            if (!target.gasWebAppUrl || !target.gasWebAppUrl.startsWith('http')) {
-                await persistAppState(false);
-                updateGlobalCloudStatusIndicator('local', 'Mode Lokal');
-                renderSafeActiveMenuView(true);
-                showToast('Tersimpan ke penyimpanan lokal. Isi URL Google Apps Script Web App (/exec) di Konfigurasi untuk sync Google Drive.', 'info');
-                return;
-            }
-            await pullFromGoogleDriveCloud(false, true);
+                const target = getResolvedDbTargetInfo(SYSTEM_CONFIG);
+                if (!target.gasWebAppUrl || !target.gasWebAppUrl.startsWith('http')) {
+                    await persistAppState(false);
+                    updateGlobalCloudStatusIndicator('local', 'Mode Lokal');
+                    renderSafeActiveMenuView(true);
+                    showToast('Tersimpan ke penyimpanan lokal. Isi URL Google Apps Script Web App (/exec) di Konfigurasi untuk sync Google Drive.', 'info');
+                    return;
+                }
+                await pullFromGoogleDriveCloud(false, true);
+            }, 'Manual Sync');
         }
 
         async function pushToGoogleDriveCloud(payloadObj, showFeedback = false, emailNotificationObj = null, syncScope = null) {
@@ -3397,20 +3573,39 @@
 
                     // Sebelum push: tarik snapshot terbaru dari server agar perubahan device lain tidak tertimpa,
                     // lalu gabungkan hanya hasil inputan/aksi dari menu device ini.
-                    if (syncScope && syncScope.menu && syncScope.menu !== 'full') {
-                        try {
-                            const remoteJson = await fetchRemoteSnapshotRaw(target);
-                            if (remoteJson && remoteJson.status === 'ok' && remoteJson.data && !remoteJson.data.empty) {
-                                finalPayloadToSend = mergeScopedLocalChangesIntoRemote(remoteJson.data, payloadObj, syncScope);
-                                const keepUrl = target.gasWebAppUrl;
-                                applyLoadedDatabasePayload(finalPayloadToSend);
-                                if (keepUrl) SYSTEM_CONFIG.gasWebAppUrl = keepUrl;
-                                await hydratePhotosFromIndexedDb();
-                                await writeSlotToIndexedDb(target.storageSlotKey, buildFullDatabasePayload());
-                                await writeSlotToIndexedDb(APP_STORAGE_KEY, buildFullDatabasePayload());
-                            }
-                        } catch (mergeFetchErr) {
-                            // Jika fetch pre-merge gagal, tetap lanjut push payload lokal agar data device tidak hilang
+                    let remoteHasValidData = false;
+                    let fetchedRemoteData = null;
+                    try {
+                        const remoteJson = await fetchRemoteSnapshotRaw(target);
+                        if (remoteJson && remoteJson.status === 'ok' && remoteJson.data && hasMeaningfulDatabaseData(remoteJson.data)) {
+                            remoteHasValidData = true;
+                            fetchedRemoteData = remoteJson.data;
+                        }
+                    } catch (mergeFetchErr) {
+                        // Jika fetch pre-merge gagal, lanjutkan dengan pengecekan integritas payload lokal
+                    }
+
+                    if (syncScope && syncScope.menu && syncScope.menu !== 'full' && remoteHasValidData && fetchedRemoteData) {
+                        finalPayloadToSend = mergeScopedLocalChangesIntoRemote(fetchedRemoteData, payloadObj, syncScope);
+                        const keepUrl = target.gasWebAppUrl;
+                        applyLoadedDatabasePayload(finalPayloadToSend);
+                        if (keepUrl) SYSTEM_CONFIG.gasWebAppUrl = keepUrl;
+                        await hydratePhotosFromIndexedDb();
+                        await writeSlotToIndexedDb(target.storageSlotKey, buildFullDatabasePayload());
+                        await writeSlotToIndexedDb(APP_STORAGE_KEY, buildFullDatabasePayload());
+                    }
+
+                    // Cegah database online di Google Drive tertimpa kosong jika payload kosong saat server sudah punya data atau tidak ada data valid
+                    if (!hasMeaningfulDatabaseData(finalPayloadToSend)) {
+                        if (remoteHasValidData) {
+                            recordDbConnectionActivity('warning', 'Push Kosong Diblokir', `Diblokir agar ${target.fileName} di Google Drive tidak tertimpa data kosong saat proses loading.`);
+                            if (showFeedback) showToast('Push dibatalkan: data lokal kosong sementara database online sudah berisi data.', 'warning');
+                            return false;
+                        }
+                        if (!syncScope || syncScope.menu === 'full') {
+                            recordDbConnectionActivity('warning', 'Auto-Push Awal Kosong Diblokir', `File ${target.fileName} masih kosong dan belum ada data lokal valid untuk diunggah.`);
+                            if (showFeedback) showToast('Tidak ada data valid untuk diunggah ke database online.', 'warning');
+                            return false;
                         }
                     }
 
@@ -3544,9 +3739,16 @@
                         }
                         if (!silent) showToast(`Data terbaru berhasil ditarik dari database server!`, 'success');
                         return true;
-                    } else if (json && json.status === 'ok' && json.data && json.data.empty) {
+                    } else if (json && json.status === 'ok' && json.data && (json.data.empty === true || !hasMeaningfulDatabaseData(json.data))) {
                         isBackgroundPullInProgress = false;
-                        await pushToGoogleDriveCloud(buildFullDatabasePayload(), !silent, null, { menu: 'full' });
+                        const currentSnap = buildFullDatabasePayload();
+                        if (hasMeaningfulDatabaseData(currentSnap)) {
+                            await pushToGoogleDriveCloud(currentSnap, !silent, null, { menu: 'full' });
+                        } else {
+                            updateGlobalCloudStatusIndicator('local', 'DB Online Kosong');
+                            recordDbConnectionActivity('info', 'File DB Online Kosong', `File ${target.fileName} di Google Drive kosong; tidak menimpa data kosong.`);
+                            if (!silent) showToast(`File ${target.fileName} di Google Drive masih kosong.`, 'info');
+                        }
                         return true;
                     } else {
                         throw new Error(json?.message || 'Gagal membaca data dari server');
@@ -3573,14 +3775,16 @@
                 return false;
             }
             isInitialMasterSyncing = true;
+            setAppBusyLoading(true, 'Initial Sync');
             updateGlobalCloudStatusIndicator('syncing', 'Sync Awal...');
             try {
                 return await Promise.race([
                     pullFromGoogleDriveCloud(true, true, true),
-                    new Promise(resolve => setTimeout(() => resolve(false), 10000))
+                    new Promise(resolve => setTimeout(() => resolve(false), 11000))
                 ]);
             } finally {
                 isInitialMasterSyncing = false;
+                setAppBusyLoading(false, 'Initial Sync');
             }
         }
 
@@ -3833,6 +4037,7 @@
             }
 
             isInitialMasterSyncing = true;
+            setAppBusyLoading(true, 'Login Sync');
             updateGlobalCloudStatusIndicator('syncing', 'Sync Master...');
             try {
                 await Promise.race([
@@ -3884,6 +4089,7 @@
                 showToast(`Selamat datang, ${matchedUser.nama} (${matchedUser.role})`, 'success');
             } finally {
                 isInitialMasterSyncing = false;
+                setAppBusyLoading(false, 'Login Sync');
             }
         }
 
@@ -4841,11 +5047,58 @@
             document.getElementById('submitConfirmModal').classList.add('hidden');
         }
 
+        async function captureActionGpsCoords(actionLabel = 'Aksi') {
+            if (typeof SYSTEM_CONFIG !== 'undefined' && SYSTEM_CONFIG.requireGps) {
+                try {
+                    if (navigator.permissions && navigator.permissions.query) {
+                        const perm = await navigator.permissions.query({ name: 'geolocation' });
+                        if (perm.state === 'denied') {
+                            return { ok: false, coords: '', reason: 'Izin lokasi (GPS) diblokir oleh browser.' };
+                        }
+                    }
+                } catch (e) {}
+            }
+            const geoRes = await requestGeolocationPromise();
+            if (geoRes && geoRes.ok && geoRes.coords) {
+                return { ok: true, coords: geoRes.coords, accuracy: geoRes.accuracy || 0, isFallback: false };
+            }
+            const formGpsEl = document.getElementById('formGpsCoords');
+            const formGpsVal = formGpsEl ? String(formGpsEl.value || '').trim() : '';
+            if (formGpsVal && /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(formGpsVal)) {
+                return { ok: true, coords: formGpsVal, accuracy: 0, isFallback: true };
+            }
+            const fallback = (geoRes && geoRes.fallbackCoords) ? geoRes.fallbackCoords : '-6.208763, 106.845599';
+            return {
+                ok: false,
+                coords: fallback,
+                reason: (geoRes && geoRes.message) ? geoRes.message : `Gagal mengambil koordinat GPS saat ${actionLabel}.`,
+                isFallback: true
+            };
+        }
+
+        function formatGpsMapLinkHtml(coords, labelPrefix = 'GPS') {
+            const clean = String(coords || '').trim();
+            const match = clean.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+            if (!match) return '';
+            const mapUrl = `https://www.google.com/maps?q=${match[1]},${match[2]}`;
+            return `<a href="${mapUrl}" target="_blank" rel="noopener noreferrer" style="color: var(--teal); font-weight: 700; text-decoration: underline;" title="Buka titik koordinat di Google Maps"><i class="fa-solid fa-location-dot"></i> ${labelPrefix}: ${escapeHtml(clean)}</a>`;
+        }
+
         async function confirmAndExecuteFinalSubmit() {
             if (!pendingSubmitPayload || isSavingOrSubmittingInProgress) return;
             isSavingOrSubmittingInProgress = true;
             try {
             const { periode, kodeSubdist, sdObj, batchItems, matchedFlow, liveApprovers, nextFlowRev, docNo, summaryText } = pendingSubmitPayload;
+            showToast('Mengambil koordinat GPS lokasi submit...', 'info');
+            const submitGpsRes = await captureActionGpsCoords('Submit Dokumen');
+            if (SYSTEM_CONFIG.requireGps && !submitGpsRes.ok && !submitGpsRes.coords) {
+                showToast(`Submit dibatalkan: ${submitGpsRes.reason}`, 'error');
+                return;
+            }
+            const submitGpsCoords = submitGpsRes.coords || '-';
+            const submitGpsTag = submitGpsRes.ok && !submitGpsRes.isFallback
+                ? `${submitGpsCoords} (±${submitGpsRes.accuracy}m)`
+                : `${submitGpsCoords} (Referensi)`;
             const nowStr = formatNowWib();
             const submitterName = currentUser ? currentUser.nama : 'PIC Subdist';
 
@@ -4869,9 +5122,10 @@
 
             const newLogEntry = {
                 time: nowStr,
+                gps: submitGpsCoords,
                 text: hasApprovers
-                    ? `Dokumen diajukan (Flow Rev #${nextFlowRev}) oleh ${submitterName}. Target email: ${liveApprovers.map(a => `${a.nama} <${a.email}>`).join(', ')}.`
-                    : `Dokumen diajukan & otomatis Disetujui oleh ${submitterName}.`
+                    ? `Dokumen diajukan (Flow Rev #${nextFlowRev}) oleh ${submitterName} [GPS: ${submitGpsTag}]. Target email: ${liveApprovers.map(a => `${a.nama} <${a.email}>`).join(', ')}.`
+                    : `Dokumen diajukan & otomatis Disetujui oleh ${submitterName} [GPS: ${submitGpsTag}].`
             };
 
             const existingIdx = approvalDocuments.findIndex(d => d.docNo === docNo);
@@ -4883,6 +5137,7 @@
                 namaSubdist: sdObj ? sdObj.nama : '',
                 submittedBy: submitterName,
                 submittedAt: nowStr,
+                submittedGps: submitGpsCoords,
                 flowId: matchedFlow ? matchedFlow.flowId : 'NO-FLOW',
                 flowName: matchedFlow ? matchedFlow.namaFlow : 'Tanpa Flow',
                 flowRevision: nextFlowRev,
@@ -5138,19 +5393,34 @@
             const noteInput = document.getElementById(`approvalNote_${docNo}`);
             const noteText = noteInput ? noteInput.value.trim() : '';
             const actorName = currentUser ? currentUser.nama : 'Approver';
+
+            showToast(`Mengambil koordinat GPS lokasi ${decision === 'Ditolak' ? 'penolakan' : 'approval'}...`, 'info');
+            const decisionGpsRes = await captureActionGpsCoords(decision === 'Ditolak' ? 'Reject Dokumen' : 'Approve Dokumen');
+            if (SYSTEM_CONFIG.requireGps && !decisionGpsRes.ok && !decisionGpsRes.coords) {
+                showToast(`Proses ${decision} dibatalkan: ${decisionGpsRes.reason}`, 'error');
+                return;
+            }
+            const decisionGpsCoords = decisionGpsRes.coords || '-';
+            const decisionGpsTag = decisionGpsRes.ok && !decisionGpsRes.isFallback
+                ? `${decisionGpsCoords} (±${decisionGpsRes.accuracy}m)`
+                : `${decisionGpsCoords} (Referensi)`;
             const nowStr = formatNowWib();
 
             if (!Array.isArray(doc.logs)) doc.logs = [];
 
             const actionSourceLabel = window.location.protocol === 'file:' ? 'Offline / Local App' : 'SFA Audit Web App';
-            const docLocationLabel = `${doc.namaSubdist || doc.kodeSubdist} (${doc.regional || '-'})`;
+            const docLocationLabel = `${doc.namaSubdist || doc.kodeSubdist} (${doc.regional || '-'}) • GPS: ${decisionGpsCoords}`;
 
             if (decision === 'Ditolak') {
                 doc.status = 'Ditolak';
+                doc.rejectedByFinal = actorName;
+                doc.rejectedAtFinal = nowStr;
+                doc.rejectedGps = decisionGpsCoords;
                 (doc.approvers || []).forEach(a => {
                     if (!currentUser || currentUser.role === 'Administrator' || a.userId === currentUser.userId) {
                         a.status = 'Ditolak';
                         a.processedAt = nowStr;
+                        a.processedGps = decisionGpsCoords;
                         a.processedLocation = `${actionSourceLabel} • ${docLocationLabel}`;
                     }
                 });
@@ -5159,14 +5429,16 @@
                 });
                 doc.logs.push({
                     time: nowStr,
-                    text: `DITOLAK oleh ${actorName} (Flow Rev #${currentRev}). Catatan: ${noteText || 'Perlu perbaikan data opname.'}`
+                    gps: decisionGpsCoords,
+                    text: `DITOLAK oleh ${actorName} (Flow Rev #${currentRev}) [GPS: ${decisionGpsTag}]. Catatan: ${noteText || 'Perlu perbaikan data opname.'}`
                 });
-                showToast(`Dokumen ${docNo} ditolak & kunci revisi dibuka kembali.`, 'warning');
+                showToast(`Dokumen ${docNo} ditolak (GPS: ${decisionGpsCoords}) & kunci revisi dibuka kembali.`, 'warning');
             } else {
                 (doc.approvers || []).forEach(a => {
                     if (doc.mechanism === 'OR' || (currentUser && a.userId === currentUser.userId) || currentUser?.role === 'Administrator') {
                         a.status = 'Disetujui';
                         a.approvedAt = nowStr;
+                        a.approvedGps = decisionGpsCoords;
                         a.approvedLocation = `${actionSourceLabel} • ${docLocationLabel}`;
                     }
                 });
@@ -5176,9 +5448,11 @@
                     doc.status = 'Disetujui';
                     doc.approvedByFinal = actorName;
                     doc.approvedAtFinal = nowStr;
+                    doc.approvedGps = decisionGpsCoords;
                     doc.logs.push({
                         time: nowStr,
-                        text: `DISETUJUI oleh ${actorName} (Flow Rev #${currentRev}). ${noteText ? 'Catatan: ' + noteText : ''}`
+                        gps: decisionGpsCoords,
+                        text: `DISETUJUI oleh ${actorName} (Flow Rev #${currentRev}) [GPS: ${decisionGpsTag}]. ${noteText ? 'Catatan: ' + noteText : ''}`
                     });
                     if (SYSTEM_CONFIG.enableAutoPdfBeritaAcara !== false) {
                         const pdfEmailRes = await triggerBeritaAcaraPdfEmail(doc, `Final Approval oleh ${actorName}`);
@@ -5197,7 +5471,8 @@
                 } else {
                     doc.logs.push({
                         time: nowStr,
-                        text: `Disetujui sebagian oleh ${actorName} (Flow Rev #${currentRev}). Menunggu approver lain (Mekanisme AND).`
+                        gps: decisionGpsCoords,
+                        text: `Disetujui sebagian oleh ${actorName} (Flow Rev #${currentRev}) [GPS: ${decisionGpsTag}]. Menunggu approver lain (Mekanisme AND).`
                     });
                     showToast(`Persetujuan parsial tercatat. Menunggu approver lain.`, 'info');
                 }
@@ -5359,7 +5634,11 @@
                     `<div style="font-size: 11px; color: #475569; display: flex; gap: 8px;"><span class="font-mono text-muted shrink-0">${l.time}</span><span>${l.text}</span></div>`
                 ).join('');
 
-                const approverListText = (doc.approvers || []).map(a => `${a.nama} (${a.email}) [${a.status}]`).join(', ') || '-';
+                const approverListText = (doc.approvers || []).map(a => {
+                    const gpsVal = a.approvedGps || a.processedGps || '';
+                    const gpsLink = gpsVal ? ` (${formatGpsMapLinkHtml(gpsVal, 'GPS')})` : '';
+                    return `${escapeHtml(a.nama)} (${escapeHtml(a.email)}) [<b>${escapeHtml(a.status)}</b>]${gpsLink}`;
+                }).join(', ') || '-';
                 const cancelledListText = Array.isArray(doc.cancelledApprovers) && doc.cancelledApprovers.length
                     ? `<div style="font-size: 10.5px; color: var(--rose); margin-top: 3px;"><b>Approver Dibatalkan:</b> ${doc.cancelledApprovers.map(c => `${c.nama} (${c.email}) [Rev #${c.cancelledAtRev || '-'}]`).join(', ')}</div>`
                     : '';
@@ -5375,7 +5654,7 @@
                                     <span class="badge badge-slate">Email: ${doc.emailStatus || '-'}</span>
                                 </div>
                                 <div style="font-weight: 700; margin-top: 4px;">${doc.kodeSubdist} — ${doc.namaSubdist} • Periode ${doc.periode}</div>
-                                <div style="font-size: 11px; color: #64748B;">Submit oleh <b>${doc.submittedBy}</b> (${doc.submittedAt}) • ${doc.summaryText}</div>
+                                <div style="font-size: 11px; color: #64748B;">Submit oleh <b>${doc.submittedBy}</b> (${doc.submittedAt})${doc.submittedGps ? ` • ${formatGpsMapLinkHtml(doc.submittedGps, 'GPS Submit')}` : ''} • ${doc.summaryText}</div>
                             </div>
 
                             <div class="flex-row">
@@ -7703,9 +7982,16 @@
                     `;
                 }).join('');
 
+                const extractLongLatOnly = (rawGps) => {
+                    const str = String(rawGps || '').trim();
+                    if (!str || str === '-') return '-';
+                    const match = str.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+                    return match ? `${match[1]}, ${match[2]}` : str;
+                };
+
                 const docApprovers = (doc && Array.isArray(doc.approvers)) ? doc.approvers : [];
                 const firstGpsItem = items.find(it => it.gps && it.gps !== '-');
-                const submitLocationText = `${sdObj.nama} (${sdObj.kode}) - ${sdObj.regional}${firstGpsItem ? ' | GPS: ' + firstGpsItem.gps : ''}`;
+                const effectiveSubmitGps = extractLongLatOnly((doc && doc.submittedGps) || (firstGpsItem ? firstGpsItem.gps : ''));
                 const submitTimeText = doc && doc.submittedAt ? `${doc.submittedAt} WIB` : `${approvedTimestamp} WIB`;
 
                 const buildOfflineQrText = ({ roleLabel, picName, picId, whenText, whereText, statusText }) => {
@@ -7729,14 +8015,14 @@
                         name: String(submitterName || 'PIC SUBDIST').toUpperCase(),
                         nik: `ID: ${submitterNik}`,
                         whenLabel: submitTimeText,
-                        whereLabel: `${sdObj.nama} (${sdObj.regional})`,
+                        whereLabel: effectiveSubmitGps,
                         status: `Status: Submitter (${doc ? 'Submitted' : 'Done'})`,
                         qrSeed: buildOfflineQrText({
                             roleLabel: `PIC Subdist ${sdObj.nama}`,
                             picName: String(submitterName || 'PIC SUBDIST').toUpperCase(),
                             picId: submitterNik,
                             whenText: submitTimeText,
-                            whereText: submitLocationText,
+                            whereText: effectiveSubmitGps,
                             statusText: 'SUBMITTED'
                         })
                     }
@@ -7751,7 +8037,7 @@
                         const appWhen = isApproved
                             ? `${app.approvedAt || approvedTimestamp} WIB`
                             : (isRejected ? `${app.processedAt || '-'} WIB` : 'Menunggu Approval');
-                        const appWhere = app.approvedLocation || app.processedLocation || `SFA Audit System • ${sdObj.nama} (${sdObj.regional})`;
+                        const appGpsOnly = extractLongLatOnly(app.approvedGps || app.processedGps || '');
                         const statusLabel = isApproved ? 'APPROVED DIGITAL' : (isRejected ? 'REJECTED' : 'PENDING APPROVAL');
                         const badgeColor = isApproved ? '#059669' : (isRejected ? '#DC2626' : '#D97706');
 
@@ -7763,14 +8049,14 @@
                             name: String(app.nama || `APPROVER ${idx + 1}`).toUpperCase(),
                             nik: `ID: ${app.userId || '-'}`,
                             whenLabel: appWhen,
-                            whereLabel: `${sdObj.nama} (${sdObj.regional})`,
+                            whereLabel: appGpsOnly,
                             status: `Status: ${isApproved ? 'Approved Digital' : (app.status || 'Pending')}`,
                             qrSeed: buildOfflineQrText({
                                 roleLabel: appRole,
                                 picName: String(app.nama || `APPROVER ${idx + 1}`).toUpperCase(),
                                 picId: app.userId || '-',
                                 whenText: appWhen,
-                                whereText: appWhere,
+                                whereText: appGpsOnly,
                                 statusText: statusLabel
                             })
                         });
@@ -7778,7 +8064,7 @@
                 } else {
                     const verifierName = String((doc && doc.approvedByFinal) || 'AUTO VERIFIED SYSTEM').toUpperCase();
                     const verifierWhen = `${approvedTimestamp} WIB`;
-                    const verifierWhere = `SFA Audit System • ${sdObj.nama} (${sdObj.regional})`;
+                    const verifierGpsOnly = extractLongLatOnly((doc && doc.approvedGps) || effectiveSubmitGps || '');
                     sigSlots.push({
                         title: 'Disetujui & Disahkan,',
                         subtitle: 'Head of SFA Audit & Asset',
@@ -7787,14 +8073,14 @@
                         name: verifierName,
                         nik: 'ID: SYS-VERIFIED-2026',
                         whenLabel: verifierWhen,
-                        whereLabel: `${sdObj.nama} (${sdObj.regional})`,
+                        whereLabel: verifierGpsOnly,
                         status: 'Status: Authorized / Verified',
                         qrSeed: buildOfflineQrText({
                             roleLabel: 'Head of SFA Audit & Asset',
                             picName: verifierName,
                             picId: 'SYS-VERIFIED-2026',
                             whenText: verifierWhen,
-                            whereText: verifierWhere,
+                            whereText: verifierGpsOnly,
                             statusText: 'AUTHORIZED DIGITAL'
                         })
                     });
