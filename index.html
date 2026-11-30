@@ -3019,7 +3019,6 @@
                         <div><b>Provider:</b> ${escapeHtml(target.provider)}</div>
                         <div><b>File Database:</b> <span class="font-mono">${escapeHtml(target.fileName)}</span></div>
                         <div><b>Mode Endpoint:</b> ${hasCloudUrl ? 'Google Apps Script Web App (/exec)' : 'Penyimpanan Lokal Browser (IndexedDB & LocalStorage)'}</div>
-                        <div><b>Data Terkini di Memori:</b> ${MASTER_USERS.length} User • ${MASTER_SUBDIST.length} Subdist • ${MASTER_DEVICES.length} Device • ${opnameRecords.length} Opname</div>
                     </div>
                 `;
             }
@@ -3106,7 +3105,7 @@
                             'Ping Google Drive Berhasil',
                             isEmpty
                                 ? `Terhubung ke server GAS, file ${target.fileName} belum berisi data.`
-                                : `Terhubung ke ${target.fileName} (Last Saved: ${remoteSavedAt} • ${MASTER_USERS.length} user dimuat).`,
+                                : `Terhubung ke ${target.fileName} (Last Saved: ${remoteSavedAt}).`,
                             elapsed
                         );
                         renderDbPingModalContent(false, { ok: true, latencyMs: elapsed });
@@ -3538,7 +3537,7 @@
                         const nowTime = new Date().toTimeString().slice(0, 8);
                         const activeEditing = !forceApply && isMenuCurrentlyEditing(currentPage);
                         updateGlobalCloudStatusIndicator('connected', activeEditing ? `Edit Mode • ${nowTime}` : `Live ${nowTime}`);
-                        recordDbConnectionActivity('success', 'Pull Data Server Berhasil', `Berhasil memuat ${target.fileName} (${MASTER_USERS.length} user).`);
+                        recordDbConnectionActivity('success', 'Pull Data Server Berhasil', `Berhasil memuat ${target.fileName}.`);
                         if (gasBadge) {
                             gasBadge.className = 'badge badge-teal';
                             gasBadge.innerHTML = `<i class="fa-solid fa-circle-check"></i> Terhubung (${target.fileName})`;
