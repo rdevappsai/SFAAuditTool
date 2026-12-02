@@ -1100,11 +1100,14 @@
             user-select: none !important;
             -webkit-user-select: none !important;
         }
+        html.app-busy-loading,
         body.app-busy-loading {
+            cursor: wait !important;
             pointer-events: none !important;
         }
         body.app-busy-loading #toastContainer {
             pointer-events: auto !important;
+            cursor: default !important;
         }
 
     </style>
@@ -2022,6 +2025,13 @@
                         </label>
                         <label class="toggle-card" style="background: #F2FAFA; border-color: #BCE3E4;">
                             <div>
+                                <div style="font-size: 12px; font-weight: 700; color: var(--deep-teal);">ON / OFF Ikon Koneksi File Database di Menu Login</div>
+                                <div style="font-size: 10.5px; color: #64748B;">Tampilkan ikon konfigurasi Koneksi File Database (Google Drive Cloud &amp; Local Persistence) pada layar Login</div>
+                            </div>
+                            <input type="checkbox" id="cfgEnableLoginDbConfigIcon" checked onchange="updateSystemConfigFromUI()">
+                        </label>
+                        <label class="toggle-card" style="background: #F2FAFA; border-color: #BCE3E4;">
+                            <div>
                                 <div style="font-size: 12px; font-weight: 700; color: var(--deep-teal);">ON / OFF Receive Email Approval</div>
                                 <div style="font-size: 10.5px; color: #64748B;">Kirim notifikasi email otomatis ke Approver saat Submit, Kirim Ulang, atau Reload Flow</div>
                             </div>
@@ -2525,6 +2535,7 @@
             autoSync: true,
             pollingIntervalSec: 10,
             enablePingIcon: true,
+            enableLoginDbConfigIcon: true,
             enableReceiveEmailApproval: true,
             enableEmailApprovalAction: true,
             enableAutoPdfBeritaAcara: true,
@@ -2921,11 +2932,15 @@
             }
 
             const active = __appBusyLoadingCount > 0;
+            if (active && document.activeElement && typeof document.activeElement.blur === 'function') {
+                try { document.activeElement.blur(); } catch (e) {}
+            }
             if (document.body) {
                 document.body.classList.toggle('app-busy-loading', active);
                 document.body.style.cursor = active ? 'wait' : '';
             }
             if (document.documentElement) {
+                document.documentElement.classList.toggle('app-busy-loading', active);
                 document.documentElement.style.cursor = active ? 'wait' : '';
             }
 
@@ -2942,6 +2957,7 @@
                         document.body.style.cursor = '';
                     }
                     if (document.documentElement) {
+                        document.documentElement.classList.remove('app-busy-loading');
                         document.documentElement.style.cursor = '';
                     }
                 }, 25000);
@@ -3308,9 +3324,12 @@
         function applyPingIconVisibility() {
             const btnLoginPing = document.getElementById('btnLoginDbPing');
             const btnLoginCfg = document.getElementById('btnLoginDbConfig');
-            // Akses Anyone di menu login: selalu tampilkan tombol Ping & Konfigurasi URL GAS Web App tanpa pembatasan role/login
-            if (btnLoginPing) btnLoginPing.classList.remove('hidden');
-            if (btnLoginCfg) btnLoginCfg.classList.remove('hidden');
+            if (btnLoginPing) {
+                btnLoginPing.classList.toggle('hidden', SYSTEM_CONFIG.enablePingIcon === false);
+            }
+            if (btnLoginCfg) {
+                btnLoginCfg.classList.toggle('hidden', SYSTEM_CONFIG.enableLoginDbConfigIcon === false);
+            }
         }
 
         function openDbPingModal() {
@@ -3512,6 +3531,21 @@
                         if (idx >= 0) merged.MASTER_USERS[idx] = localUsr;
                     }
                 }
+            } else if (menu === 'resetOpname') {
+                merged.opnameRecords = [];
+                merged.subdistDeviceDrafts = {};
+                merged.approvalDocuments = [];
+            } else if (menu === 'resetAsset') {
+                merged.assetTransactions = [];
+            } else if (menu === 'resetMaster') {
+                const t = syncScope.targetMaster;
+                if (t === 'subdist') merged.MASTER_SUBDIST = [];
+                else if (t === 'devices') merged.MASTER_DEVICES = [];
+                else if (t === 'salesman') merged.MASTER_SALESMAN = [];
+                else if (t === 'salesforce') merged.MASTER_SALESFORCE = [];
+                else if (t === 'approval') merged.MASTER_APPROVAL_FLOWS = [];
+                else if (t === 'users') merged.MASTER_USERS = [];
+                else if (t === 'roles') merged.MASTER_ROLES = (merged.MASTER_ROLES || []).filter(r => r.roleName === 'Administrator');
             }
 
             merged._meta = localPayload._meta;
@@ -4163,6 +4197,7 @@
 
         async function handleUpdateUserPassword() {
             if (!currentUser) return;
+            return await withBusyLoading(async () => {
             const oldPass = document.getElementById('profileOldPassword').value;
             const newPass = document.getElementById('profileNewPassword').value;
             const confirmPass = document.getElementById('profileConfirmPassword').value;
@@ -4195,6 +4230,7 @@
             document.getElementById('profileNewPassword').value = '';
             document.getElementById('profileConfirmPassword').value = '';
             showToast('Password akun berhasil diperbarui!', 'success');
+            }, 'Update Password');
         }
 
         function getUserAllowedMenus(user) {
@@ -4855,6 +4891,7 @@
         }
 
         async function saveCurrentDeviceDraft() {
+            return await withBusyLoading(async () => {
             const periode = document.getElementById('inputPeriode').value;
             const kodeSubdist = document.getElementById('inputKodeSubdist').value;
 	    if (isPeriodLocked(periode)) {
@@ -4942,6 +4979,7 @@
             onInputSubdistChanged();
             await triggerImmediateCloudRefresh('input');
             showToast(`Opname unit ${idDevice} tersimpan sebagai Draft.`, 'success');
+            }, 'Simpan Draft Opname');
         }
 
         // ==================== APPROVAL FLOW & SUBMIT ====================
@@ -5086,6 +5124,7 @@
 
         async function confirmAndExecuteFinalSubmit() {
             if (!pendingSubmitPayload || isSavingOrSubmittingInProgress) return;
+            return await withBusyLoading(async () => {
             isSavingOrSubmittingInProgress = true;
             try {
             const { periode, kodeSubdist, sdObj, batchItems, matchedFlow, liveApprovers, nextFlowRev, docNo, summaryText } = pendingSubmitPayload;
@@ -5189,6 +5228,7 @@
             } finally {
                 isSavingOrSubmittingInProgress = false;
             }
+            }, 'Submit Dokumen Opname');
         }
 
         // ==================== OUTSTANDING APPROVAL & RELOAD FLOW ====================
@@ -5351,7 +5391,10 @@
 
         async function processOutstandingDecision(docNo, decision, expectedFlowRev = null) {
             const doc = approvalDocuments.find(d => d.docNo === docNo);
-            if (!doc) return;
+            if (!doc || isSavingOrSubmittingInProgress) return;
+            return await withBusyLoading(async () => {
+            isSavingOrSubmittingInProgress = true;
+            try {
 
             const currentRev = Number(doc.flowRevision || 1);
             if (expectedFlowRev !== null && Number(expectedFlowRev) !== currentRev) {
@@ -5490,6 +5533,10 @@
             await triggerImmediateCloudRefresh('approval');
             updateOutstandingBadgeCount();
             renderOutstandingApprovalPage();
+            } finally {
+                isSavingOrSubmittingInProgress = false;
+            }
+            }, 'Proses Approval');
         }
 
         function syncDocStatusFilterOptions() {
@@ -5710,6 +5757,9 @@
 
         async function confirmAndExecuteReloadFlow() {
             if (!pendingReloadFlowDocNo) return;
+            return await withBusyLoading(async () => {
+            isSavingOrSubmittingInProgress = true;
+            try {
             const docNo = pendingReloadFlowDocNo;
             const doc = approvalDocuments.find(d => d.docNo === docNo);
             closeReloadFlowConfirmModal();
@@ -5744,7 +5794,9 @@
             if (!latestApprovers.length) {
                 doc.status = 'Disetujui';
                 doc.emailStatus = 'Tidak Diperlukan';
-                await persistAppState(true);
+                setMenuEditingState('docStatus', false);
+                await persistAppState(true, null, { menu: 'docStatus', docNos: [docNo] });
+                await triggerImmediateCloudRefresh('docStatus');
                 updateOutstandingBadgeCount();
                 renderDocumentStatusPage();
                 showToast(`Flow dokumen ${docNo} diperbarui ke Rev #${nextRev} dan otomatis Disetujui.`, 'success');
@@ -5763,11 +5815,16 @@
             updateOutstandingBadgeCount();
             renderDocumentStatusPage();
             showToast(`Flow dokumen ${docNo} berhasil diperbarui ke Rev #${nextRev}!`, 'success');
+            } finally {
+                isSavingOrSubmittingInProgress = false;
+            }
+            }, 'Reload Flow Approval');
         }
 
         async function resendApprovalEmail(docNo) {
             const doc = approvalDocuments.find(d => d.docNo === docNo);
             if (!doc) return;
+            return await withBusyLoading(async () => {
             const nowStr = formatNowWib();
             const currentRev = Number(doc.flowRevision || 1);
             if (!Array.isArray(doc.logs)) doc.logs = [];
@@ -5792,6 +5849,7 @@
             await triggerImmediateCloudRefresh('docStatus');
             renderDocumentStatusPage();
             showToast(emailInfo.sent ? `Notifikasi email berhasil dikirim ulang.` : `Kirim ulang email gagal: ${emailInfo.reason}`, emailInfo.sent ? 'success' : 'warning');
+            }, 'Kirim Ulang Email');
         }
 
         // ==================== 2. LAPORAN & HISTORY ASSET ====================
@@ -6284,6 +6342,9 @@
         }
 
         async function saveAssetMutationTransaction() {
+            return await withBusyLoading(async () => {
+            isSavingOrSubmittingInProgress = true;
+            try {
             const idDevice = document.getElementById('txDeviceSelect').value;
             const jenisMutasi = document.getElementById('txTypeSelect').value;
             const noDokumen = document.getElementById('txDocNumberInput').value.trim();
@@ -6331,9 +6392,16 @@
             await triggerImmediateCloudRefresh('assetTx');
             document.getElementById('txNotesInput').value = '';
             showToast(`Transaksi mutasi ${idDevice} (${noDokumen}) berhasil disimpan!`, 'success');
+            } finally {
+                isSavingOrSubmittingInProgress = false;
+            }
+            }, 'Simpan Mutasi Asset');
         }
 
         async function saveActivePrincipalMemo() {
+            return await withBusyLoading(async () => {
+            isSavingOrSubmittingInProgress = true;
+            try {
             const nomorMemo = document.getElementById('memoNomorInput').value.trim();
             const tanggalBerlaku = document.getElementById('memoTanggalInput').value;
             const perihal = document.getElementById('memoPerihalInput').value.trim();
@@ -6353,6 +6421,10 @@
             });
             await triggerImmediateCloudRefresh('assetTx');
             showToast('Memo Pinjam Pakai SFA berhasil diperbarui!', 'success');
+            } finally {
+                isSavingOrSubmittingInProgress = false;
+            }
+            }, 'Simpan Memo Pinjam Pakai');
         }
 
         // ==================== 6. MASTER DATA CRUD & EXCEL ====================
@@ -6578,6 +6650,9 @@
         }
 
         async function saveMasterRecord() {
+            return await withBusyLoading(async () => {
+            isSavingOrSubmittingInProgress = true;
+            try {
             const isEdit = editingMasterIndex !== null;
 
             if (currentMasterTab === 'users') {
@@ -6671,6 +6746,10 @@
             renderMasterTable();
             await triggerImmediateCloudRefresh('master');
             showToast('Data master berhasil disimpan!', 'success');
+            } finally {
+                isSavingOrSubmittingInProgress = false;
+            }
+            }, 'Simpan Master Data');
         }
 
         function editMasterRecord(idx) {
@@ -6680,6 +6759,9 @@
         }
 
         async function deleteMasterRecord(idx) {
+            return await withBusyLoading(async () => {
+            isSavingOrSubmittingInProgress = true;
+            try {
             if (currentMasterTab === 'users') {
                 MASTER_USERS.splice(idx, 1);
             } else if (currentMasterTab === 'roles') {
@@ -6696,6 +6778,10 @@
             await triggerImmediateCloudRefresh('master');
             renderMasterTable();
             showToast('Data master berhasil dihapus.', 'info');
+            } finally {
+                isSavingOrSubmittingInProgress = false;
+            }
+            }, 'Hapus Master Data');
         }
 
         function renderMasterTable() {
@@ -6930,7 +7016,11 @@
                         });
                     }
 
-                    await persistAppState(true);
+                    await withBusyLoading(async () => {
+                        setMenuEditingState('master', false);
+                        await persistAppState(true, null, { menu: 'master', masterTab: currentMasterTab });
+                        await triggerImmediateCloudRefresh('master');
+                    }, 'Import Master Excel');
                     renderMasterTable();
                     if (currentMasterTab === 'approval' && importedCount > 0) {
                         showToast(`Berhasil mengimpor ${importedCount} flow. Lengkapi daftar Approver pada masing-masing flow agar dokumen tidak otomatis Disetujui.`, 'warning');
@@ -6966,6 +7056,8 @@
             if (elPoll) elPoll.value = String(SYSTEM_CONFIG.pollingIntervalSec || 10);
             const elPingIcon = document.getElementById('cfgEnablePingIcon');
             if (elPingIcon) elPingIcon.checked = SYSTEM_CONFIG.enablePingIcon !== false;
+            const elLoginDbCfgIcon = document.getElementById('cfgEnableLoginDbConfigIcon');
+            if (elLoginDbCfgIcon) elLoginDbCfgIcon.checked = SYSTEM_CONFIG.enableLoginDbConfigIcon !== false;
             document.getElementById('cfgEnableReceiveEmailApproval').checked = SYSTEM_CONFIG.enableReceiveEmailApproval !== false;
             document.getElementById('cfgEnableEmailApprovalAction').checked = SYSTEM_CONFIG.enableEmailApprovalAction !== false;
             const elAutoPdf = document.getElementById('cfgEnableAutoPdfBeritaAcara');
@@ -6998,6 +7090,9 @@
         }
 
         async function updateSystemConfigFromUI() {
+            return await withBusyLoading(async () => {
+            isSavingOrSubmittingInProgress = true;
+            try {
             SYSTEM_CONFIG.cloudProvider = document.getElementById('cfgCloudProvider').value;
             SYSTEM_CONFIG.dbFile = document.getElementById('cfgDbFile').value.trim() || 'SFA_Audit_Tool.json';
             SYSTEM_CONFIG.dbLocation = document.getElementById('cfgDbLocation').value.trim();
@@ -7012,6 +7107,8 @@
             if (elPoll) SYSTEM_CONFIG.pollingIntervalSec = Math.max(3, Number(elPoll.value) || 10);
             const elPingIcon = document.getElementById('cfgEnablePingIcon');
             if (elPingIcon) SYSTEM_CONFIG.enablePingIcon = elPingIcon.checked;
+            const elLoginDbCfgIcon = document.getElementById('cfgEnableLoginDbConfigIcon');
+            if (elLoginDbCfgIcon) SYSTEM_CONFIG.enableLoginDbConfigIcon = elLoginDbCfgIcon.checked;
             SYSTEM_CONFIG.enableReceiveEmailApproval = document.getElementById('cfgEnableReceiveEmailApproval').checked;
             SYSTEM_CONFIG.enableEmailApprovalAction = document.getElementById('cfgEnableEmailApprovalAction').checked;
             const elAutoPdf = document.getElementById('cfgEnableAutoPdfBeritaAcara');
@@ -7028,10 +7125,16 @@
             await persistAppState(true, null, { menu: 'config' });
             await triggerImmediateCloudRefresh('config');
             showToast('Konfigurasi sistem berhasil disimpan!', 'success');
+            } finally {
+                isSavingOrSubmittingInProgress = false;
+            }
+            }, 'Simpan Konfigurasi');
         }
 
         async function testCloudDbConnection() {
-            await persistAppState(true);
+            return await withBusyLoading(async () => {
+                await persistAppState(true);
+            }, 'Test & Sync Cloud');
         }
 
         function downloadDbSnapshot() {
@@ -7053,8 +7156,11 @@
             reader.onload = async (e) => {
                 try {
                     const data = JSON.parse(e.target.result);
-                    applyLoadedDatabasePayload(data);
-                    await persistAppState(true);
+                    await withBusyLoading(async () => {
+                        applyLoadedDatabasePayload(data);
+                        await persistAppState(true, null, { menu: 'full' });
+                        await triggerImmediateCloudRefresh('config');
+                    }, 'Muat Snapshot JSON');
                     updateOutstandingBadgeCount();
                     renderConfigPage();
                     showToast('Database JSON berhasil dimuat & diterapkan!', 'success');
@@ -7121,6 +7227,9 @@
 
         async function executeSelectiveReset() {
             if (!pendingSelectiveResetAction) return;
+            return await withBusyLoading(async () => {
+            isSavingOrSubmittingInProgress = true;
+            try {
             const { category, targetMaster } = pendingSelectiveResetAction;
             closeSelectiveResetModal();
 
@@ -7147,7 +7256,15 @@
                     showToast(`Data master (${targetMaster}) berhasil direset!`, 'success');
             }
 
-            await persistAppState(true);
+            const resetScope = category === 'opname'
+                ? { menu: 'resetOpname' }
+                : (category === 'asset' ? { menu: 'resetAsset' } : { menu: 'resetMaster', targetMaster });
+            await persistAppState(true, null, resetScope);
+            await triggerImmediateCloudRefresh('config');
+            } finally {
+                isSavingOrSubmittingInProgress = false;
+            }
+            }, 'Reset Data');
         }
 
         // ==================== CUSTOM SELECT POPUP PICKER ====================
@@ -8480,6 +8597,7 @@
 
         async function resendBeritaAcaraPdfEmailFromModal() {
             if (!activeBeritaAcaraContext) return;
+            return await withBusyLoading(async () => {
             const { kodeSubdist, periode } = activeBeritaAcaraContext;
             const doc = approvalDocuments.find(d => d.kodeSubdist === kodeSubdist && d.periode === periode);
             if (!doc) {
@@ -8498,6 +8616,7 @@
             } else {
                 showToast(`Gagal mengirim PDF: ${res.reason}`, 'warning');
             }
+            }, 'Kirim PDF Email');
         }
 
         // ==================== INITIALIZATION ====================
