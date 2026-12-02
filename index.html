@@ -1017,6 +1017,69 @@
             margin: 0 auto;
         }
 
+        /* MOBILE-RESPONSIVE FIT FOR BERITA ACARA A4 PREVIEW */
+        .ba-preview-viewport {
+            width: 100%;
+            overflow-x: auto;
+            overflow-y: visible;
+            -webkit-overflow-scrolling: touch;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .ba-scale-stage {
+            width: 100%;
+            max-width: 794px;
+            margin: 0 auto;
+            position: relative;
+        }
+        @media (max-width: 820px) {
+            #beritaAcaraModal {
+                padding: 6px !important;
+            }
+            #beritaAcaraModal .modal-card {
+                max-width: 100% !important;
+                width: 100% !important;
+                max-height: 94vh !important;
+                border-radius: 16px !important;
+            }
+            #beritaAcaraModal .modal-head {
+                padding: 10px 12px !important;
+            }
+            #beritaAcaraModal .modal-head h3 {
+                font-size: 12.5px !important;
+            }
+            #beritaAcaraModalBody {
+                padding: 8px !important;
+                overflow-x: hidden !important;
+            }
+            #beritaAcaraModal .modal-foot {
+                padding: 9px 10px !important;
+                gap: 6px !important;
+            }
+            #beritaAcaraModal .modal-foot select {
+                width: 100% !important;
+                min-width: 0 !important;
+            }
+        }
+        body.mobile-sim #beritaAcaraModal {
+            padding: 6px !important;
+        }
+        body.mobile-sim #beritaAcaraModal .modal-card {
+            max-width: 432px !important;
+            width: 100% !important;
+            max-height: 92vh !important;
+            border-radius: 16px !important;
+        }
+        body.mobile-sim #beritaAcaraModalBody {
+            padding: 8px !important;
+            overflow-x: hidden !important;
+        }
+        body.mobile-sim #beritaAcaraModal .modal-foot select {
+            width: 100% !important;
+            min-width: 0 !important;
+        }
+
         #printOnlyRoot {
             display: none;
         }
@@ -4043,6 +4106,10 @@
             if (currentPage === 'master') renderMasterTable();
             if (currentPage === 'docStatus') renderDocumentStatusPage();
             if (currentPage === 'approval') renderOutstandingApprovalPage();
+            const baModal = document.getElementById('beritaAcaraModal');
+            if (baModal && !baModal.classList.contains('hidden')) {
+                setTimeout(() => fitBeritaAcaraPreviewToViewport(), 30);
+            }
         }
 
         // ==================== AUTHENTICATION & ROLE ACCESS ====================
@@ -8319,11 +8386,14 @@
                 `;
             }
 
-            document.getElementById('beritaAcaraModalBody').innerHTML = sheetHtml;
+            const modalBodyEl = document.getElementById('beritaAcaraModalBody');
+            modalBodyEl.innerHTML = `<div class="ba-preview-viewport"><div class="ba-scale-stage" id="baScaleStage">${sheetHtml}</div></div>`;
 
             const modalEl = document.getElementById('beritaAcaraModal');
             modalEl.classList.remove('hidden');
+            fitBeritaAcaraPreviewToViewport();
             await waitForBeritaAcaraRenderComplete(modalEl);
+            fitBeritaAcaraPreviewToViewport();
         }
 
         async function waitForBeritaAcaraRenderComplete(containerEl) {
@@ -8531,6 +8601,48 @@
             if (!activeBeritaAcaraContext) return;
             openBeritaAcaraPreview(activeBeritaAcaraContext.kodeSubdist, activeBeritaAcaraContext.periode, activeBeritaAcaraContext.includePhotos, tplVal);
         }
+
+        function fitBeritaAcaraPreviewToViewport() {
+            const modalBody = document.getElementById('beritaAcaraModalBody');
+            const stage = document.getElementById('baScaleStage');
+            const sheet = document.getElementById('printableBeritaAcaraSheet');
+            if (!modalBody || !stage || !sheet) return;
+
+            // Reset scale first to measure natural A4 width (794px)
+            sheet.style.transform = '';
+            sheet.style.transformOrigin = 'top left';
+            sheet.style.width = '794px';
+            sheet.style.maxWidth = '794px';
+            stage.style.width = '';
+            stage.style.height = '';
+
+            const style = window.getComputedStyle(modalBody);
+            const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+            const availableWidth = Math.max(240, modalBody.clientWidth - padX);
+            const targetA4Width = 794;
+
+            if (availableWidth < targetA4Width) {
+                const scale = availableWidth / targetA4Width;
+                const naturalHeight = sheet.scrollHeight || sheet.offsetHeight || 1123;
+                stage.style.width = `${Math.floor(targetA4Width * scale)}px`;
+                stage.style.height = `${Math.ceil(naturalHeight * scale)}px`;
+                sheet.style.transform = `scale(${scale})`;
+                sheet.style.transformOrigin = 'top left';
+            } else {
+                stage.style.width = '100%';
+                stage.style.maxWidth = '794px';
+                stage.style.height = 'auto';
+                sheet.style.width = '100%';
+                sheet.style.transform = 'none';
+            }
+        }
+
+        window.addEventListener('resize', () => {
+            const modalEl = document.getElementById('beritaAcaraModal');
+            if (modalEl && !modalEl.classList.contains('hidden')) {
+                fitBeritaAcaraPreviewToViewport();
+            }
+        });
 
         function closeBeritaAcaraModal() {
             document.getElementById('beritaAcaraModal').classList.add('hidden');
