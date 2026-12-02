@@ -1196,10 +1196,10 @@
                     <div id="loginCloudSyncInfo" class="badge badge-teal" style="gap: 6px;">
                         <span class="status-dot status-dot-green"></span><span>Database Lokal Aktif</span>
                     </div>
-                    <button type="button" id="btnLoginDbPing" onclick="openDbPingModal()" title="Ping & Cek Aktivitas Koneksi Database" class="icon-circle-btn" style="width: 28px; height: 28px; background: var(--teal-soft); color: var(--teal); border-color: #BCE3E4;">
+                    <button type="button" id="btnLoginDbPing" onclick="openDbPingModal()" title="Ping & Cek Aktivitas Koneksi Database" class="icon-circle-btn hidden" style="width: 28px; height: 28px; background: var(--teal-soft); color: var(--teal); border-color: #BCE3E4;">
                         <i class="fa-solid fa-satellite-dish" style="font-size: 11px;"></i>
                     </button>
-                    <button type="button" id="btnLoginDbConfig" onclick="openLoginDbConfigModal()" title="Konfigurasi URL Google Apps Script Web App (/exec)" class="icon-circle-btn" style="width: 28px; height: 28px; background: #F1F5F9; color: #0F172A; border-color: #CBD5E1;">
+                    <button type="button" id="btnLoginDbConfig" onclick="openLoginDbConfigModal()" title="Set Koneksi ke Database (Google Apps Script Web App /exec)" class="icon-circle-btn hidden" style="width: 28px; height: 28px; background: #F1F5F9; color: #0F172A; border-color: #CBD5E1;">
                         <i class="fa-solid fa-gear" style="font-size: 11px;"></i>
                     </button>
                 </div>
@@ -2084,14 +2084,14 @@
                                 <div style="font-size: 12px; font-weight: 700; color: var(--deep-teal);">ON / OFF Ikon Ping Database</div>
                                 <div style="font-size: 10.5px; color: #64748B;">Tampilkan tombol ikon diagnostik Ping koneksi database pada layar Login</div>
                             </div>
-                            <input type="checkbox" id="cfgEnablePingIcon" checked onchange="updateSystemConfigFromUI()">
+                            <input type="checkbox" id="cfgEnablePingIcon" onchange="updateSystemConfigFromUI()">
                         </label>
                         <label class="toggle-card" style="background: #F2FAFA; border-color: #BCE3E4;">
                             <div>
-                                <div style="font-size: 12px; font-weight: 700; color: var(--deep-teal);">ON / OFF Ikon Koneksi File Database di Menu Login</div>
-                                <div style="font-size: 10.5px; color: #64748B;">Tampilkan ikon konfigurasi Koneksi File Database (Google Drive Cloud &amp; Local Persistence) pada layar Login</div>
+                                <div style="font-size: 12px; font-weight: 700; color: var(--deep-teal);">ON / OFF Ikon Set Koneksi ke Database</div>
+                                <div style="font-size: 10.5px; color: #64748B;">Tampilkan ikon Set Koneksi ke Database (Google Drive Cloud &amp; Local Persistence) pada layar Login</div>
                             </div>
-                            <input type="checkbox" id="cfgEnableLoginDbConfigIcon" checked onchange="updateSystemConfigFromUI()">
+                            <input type="checkbox" id="cfgEnableLoginDbConfigIcon" onchange="updateSystemConfigFromUI()">
                         </label>
                         <label class="toggle-card" style="background: #F2FAFA; border-color: #BCE3E4;">
                             <div>
@@ -2597,8 +2597,8 @@
             lockPeriod: false,
             autoSync: true,
             pollingIntervalSec: 10,
-            enablePingIcon: true,
-            enableLoginDbConfigIcon: true,
+            enablePingIcon: false,
+            enableLoginDbConfigIcon: false,
             enableReceiveEmailApproval: true,
             enableEmailApprovalAction: true,
             enableAutoPdfBeritaAcara: true,
@@ -3388,10 +3388,10 @@
             const btnLoginPing = document.getElementById('btnLoginDbPing');
             const btnLoginCfg = document.getElementById('btnLoginDbConfig');
             if (btnLoginPing) {
-                btnLoginPing.classList.toggle('hidden', SYSTEM_CONFIG.enablePingIcon === false);
+                btnLoginPing.classList.toggle('hidden', SYSTEM_CONFIG.enablePingIcon !== true);
             }
             if (btnLoginCfg) {
-                btnLoginCfg.classList.toggle('hidden', SYSTEM_CONFIG.enableLoginDbConfigIcon === false);
+                btnLoginCfg.classList.toggle('hidden', SYSTEM_CONFIG.enableLoginDbConfigIcon !== true);
             }
         }
 
@@ -7122,9 +7122,9 @@
             const elPoll = document.getElementById('cfgPollingInterval');
             if (elPoll) elPoll.value = String(SYSTEM_CONFIG.pollingIntervalSec || 10);
             const elPingIcon = document.getElementById('cfgEnablePingIcon');
-            if (elPingIcon) elPingIcon.checked = SYSTEM_CONFIG.enablePingIcon !== false;
+            if (elPingIcon) elPingIcon.checked = SYSTEM_CONFIG.enablePingIcon === true;
             const elLoginDbCfgIcon = document.getElementById('cfgEnableLoginDbConfigIcon');
-            if (elLoginDbCfgIcon) elLoginDbCfgIcon.checked = SYSTEM_CONFIG.enableLoginDbConfigIcon !== false;
+            if (elLoginDbCfgIcon) elLoginDbCfgIcon.checked = SYSTEM_CONFIG.enableLoginDbConfigIcon === true;
             document.getElementById('cfgEnableReceiveEmailApproval').checked = SYSTEM_CONFIG.enableReceiveEmailApproval !== false;
             document.getElementById('cfgEnableEmailApprovalAction').checked = SYSTEM_CONFIG.enableEmailApprovalAction !== false;
             const elAutoPdf = document.getElementById('cfgEnableAutoPdfBeritaAcara');
